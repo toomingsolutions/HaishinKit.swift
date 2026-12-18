@@ -17,16 +17,21 @@ extension Array where Element == String {
         return loop(0, [], body)
     }
 
+    /// Calls `body` with a C array of C strings that all stay valid until it returns.
     func withCStringArray<R>(_ body: (UnsafeMutablePointer<UnsafePointer<CChar>?>) -> R) -> R {
-        let cStrings = self.map { $0.utf8CString }
-        let pointerArray = UnsafeMutablePointer<UnsafePointer<CChar>?>.allocate(capacity: cStrings.count)
+        // Owned copies: a pointer taken with `withUnsafeBufferPointer` must not outlive its closure, and an optimized
+        // build frees the strings before `body` runs.
+        let pointerArray = UnsafeMutablePointer<UnsafePointer<CChar>?>.allocate(capacity: count)
+        pointerArray.initialize(repeating: nil, count: count)
+        let cStrings = map { strdup($0) }
         for (i, cString) in cStrings.enumerated() {
-            cString.withUnsafeBufferPointer { buf in
-                pointerArray[i] = buf.baseAddress
-            }
+            pointerArray[i] = UnsafePointer(cString)
         }
-        let result = body(pointerArray)
-        pointerArray.deallocate()
-        return result
+        defer {
+            cStrings.forEach { free($0) }
+            pointerArray.deinitialize(count: count)
+            pointerArray.deallocate()
+        }
+        return body(pointerArray)
     }
 }
